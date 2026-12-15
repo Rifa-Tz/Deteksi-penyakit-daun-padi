@@ -1,10 +1,12 @@
 # NAMA: MUHAMMAD RIFA TUHFATUZZAKY
 # NIM: 2608364
 # DESKRIPSI: Antarmuka Web Mobile-Friendly untuk Klasifikasi Penyakit Daun Padi
-# PERINTAH EKSEKUSI: streamlit run app.py
+# PERINTAH EKSEKUSI: streamlit run app_2.py
 
 import os
+import io
 import streamlit as st
+import streamlit.components.v1 as components
 import onnxruntime as ort
 import numpy as np
 from PIL import Image, ImageOps
@@ -15,9 +17,41 @@ st.set_page_config(
     layout="centered"
 )
 
-# Inisialisasi state untuk tombol informasi pengembang
+# Inisialisasi state untuk tombol info pengembang, penyimpanan citra, & hasil prediksi
 if "show_dev_info" not in st.session_state:
     st.session_state.show_dev_info = False
+if "saved_image_bytes" not in st.session_state:
+    st.session_state.saved_image_bytes = None
+if "last_file_id" not in st.session_state:
+    st.session_state.last_file_id = None
+if "predictions" not in st.session_state:
+    st.session_state.predictions = None
+
+# Skrip tak terlihat (0px) untuk menjaga koneksi tab browser HP saat kamera terbuka
+components.html(
+    """
+    <script>
+    (function() {
+        let wakeLock = null;
+        async function requestWakeLock() {
+            try {
+                if ('wakeLock' in navigator) {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                }
+            } catch (err) {}
+        }
+        requestWakeLock();
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                requestWakeLock();
+            }
+        });
+    })();
+    </script>
+    """,
+    height=0,
+    width=0
+)
 
 # 2. CSS Adaptif untuk Mode Terang (Light) & Mode Gelap (Dark) pada seluruh komponen
 st.markdown("""
@@ -153,7 +187,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 @st.cache_resource
 def load_onnx_session():
-    """Memuat berkas model ONNX dari folder yang sama dengan app.py."""
+    """Memuat berkas model ONNX dari folder yang sama dengan skrip ini."""
     model_path = os.path.join(BASE_DIR, "model_padi.onnx")
     return ort.InferenceSession(model_path)
 
@@ -232,29 +266,47 @@ st.write("Tekan tombol di bawah untuk memotret daun padi menggunakan kamera HP a
 
 uploaded_image = st.file_uploader(
     "Pilih Kamera atau Galeri (format JPG, JPEG, atau PNG)",
-    type=["jpg", "jpeg", "png"]
+    type=["jpg", "jpeg", "png"],
+    key="uploader_daun"
 )
 
-# 6. Prapemrosesan citra, inferensi model ONNX, dan penyajian hasil diagnosis
+# Simpan data gambar ke session_state agar tahan terhadap rerun halaman
 if uploaded_image is not None:
-    raw_image = Image.open(uploaded_image)
+    file_id = f"{uploaded_image.name}_{uploaded_image.size}"
+    if st.session_state.last_file_id != file_id:
+        st.session_state.saved_image_bytes = uploaded_image.getvalue()
+        st.session_state.last_file_id = file_id
+        st.session_state.predictions = None  # Reset hasil lama jika gambar diganti
+elif uploaded_image is None and "uploader_daun" in st.session_state and st.session_state.uploader_daun is None:
+    # Reset hanya jika pengguna menekan tombol silang (X) untuk menghapus file
+    st.session_state.saved_image_bytes = None
+    st.session_state.last_file_id = None
+    st.session_state.predictions = None
+
+# 6. Prapemrosesan citra, inferensi model ONNX, dan penyajian hasil diagnosis
+if st.session_state.saved_image_bytes is not None:
+    raw_image = Image.open(io.BytesIO(st.session_state.saved_image_bytes))
     oriented_image = ImageOps.exif_transpose(raw_image)
     image = oriented_image.convert("RGB")
     
     st.image(image, caption="Citra Daun Padi yang Diuji", use_container_width=True)
 
+    # Jalankan inferensi hanya saat tombol ditekan dan simpan hasilnya ke session_state
     if st.button("ANALISIS CITRA DAUN", type="primary"):
         with st.spinner("Sedang memproses citra menggunakan model CNN..."):
             resized_image = image.resize((224, 224))
             image_array = np.array(resized_image, dtype=np.float32) / 255.0
             input_tensor = np.expand_dims(image_array, axis=0)
 
-            predictions = session.run(None, {input_name: input_tensor})[0][0]
-            top_index = int(np.argmax(predictions))
-            predicted_class = CLASS_NAMES[top_index]
-            confidence_score = float(predictions[top_index]) * 100.0
+            st.session_state.predictions = session.run(None, {input_name: input_tensor})[0][0]
 
-            disease_detail = DISEASE_INFO[predicted_class]
+    # Tampilkan hasil diagnosis selama data prediksi masih tersimpan di session_state
+    if st.session_state.predictions is not None:
+        predictions = st.session_state.predictions
+        top_index = int(np.argmax(predictions))
+        predicted_class = CLASS_NAMES[top_index]
+        confidence_score = float(predictions[top_index]) * 100.0
+        disease_detail = DISEASE_INFO[predicted_class]
 
         # Menampilkan ringkasan hasil diagnosis utama
         st.markdown(f"""
@@ -315,8 +367,8 @@ if st.session_state.show_dev_info:
                 """
                 <div class="dev-item"><span class="dev-label">Nama Pengembang:</span><br>Muhammad Rifa Tuhfatuzzaky</div>
                 <div class="dev-item"><span class="dev-label">NIM:</span> 2608364</div>
-                <div class="dev-item"><span class="dev-label">Mata Kuliah:</span><br>Algoritma dan Pemrograman</br></div>
-                <div class="dev-item"><span class="dev-label">Dosen Pembimbing:</span><br>Dr. Selly Feranie, M.Si./div>
+                <div class="dev-item"><span class="dev-label">Mata Kuliah:</span><br>Algoritma dan Pemrograman</div>
+                <div class="dev-item"><span class="dev-label">Dosen Pembimbing:</span><br>Dr. Selly Feranie, M.Si.</div>
                 <div class="dev-item"><span class="dev-label">Asdos Pembimbing:</span><br>Lathifa Nur Ramadhania, S.T., M.Sc.</div>
                 """,
                 unsafe_allow_html=True
