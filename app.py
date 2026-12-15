@@ -1,7 +1,7 @@
 # NAMA: MUHAMMAD RIFA TUHFATUZZAKY
 # NIM: 2608364
 # DESKRIPSI: Antarmuka Web Mobile-Friendly untuk Klasifikasi Penyakit Daun Padi
-# PERINTAH EKSEKUSI: streamlit run app_2.py
+# PERINTAH EKSEKUSI: streamlit run app.py
 
 import os
 import streamlit as st
