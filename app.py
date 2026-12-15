@@ -1,9 +1,10 @@
 # NAMA: MUHAMMAD RIFA TUHFATUZZAKY
 # NIM: 2608364
 # DESKRIPSI: Antarmuka Web Mobile-Friendly untuk Klasifikasi Penyakit Daun Padi
-# PERINTAH EKSEKUSI: streamlit run app.py
+# PERINTAH EKSEKUSI: streamlit run app_2.py
 
 import os
+import io
 import streamlit as st
 import onnxruntime as ort
 import numpy as np
@@ -15,13 +16,13 @@ st.set_page_config(
     layout="centered"
 )
 
-# Inisialisasi state ringan (hanya untuk tombol info & hasil angka prediksi)
+# Inisialisasi state untuk tombol info pengembang & menyimpan hasil akhir analisis
 if "show_dev_info" not in st.session_state:
     st.session_state.show_dev_info = False
 if "predictions" not in st.session_state:
     st.session_state.predictions = None
-if "last_file_id" not in st.session_state:
-    st.session_state.last_file_id = None
+if "analyzed_image_bytes" not in st.session_state:
+    st.session_state.analyzed_image_bytes = None
 
 # 2. CSS Adaptif untuk Mode Terang (Light) & Mode Gelap (Dark) pada seluruh komponen
 st.markdown("""
@@ -47,9 +48,17 @@ st.markdown("""
         color: var(--text-color) !important;
     }
 
+    /* Bingkai Form Utama */
+    [data-testid="stForm"] {
+        border: 1px solid rgba(128, 128, 128, 0.25) !important;
+        border-radius: 12px !important;
+        padding: 16px !important;
+        background-color: var(--secondary-background-color) !important;
+    }
+
     /* Area File Uploader agar kontras di mode gelap & terang */
     [data-testid="stFileUploader"] section {
-        background-color: var(--secondary-background-color) !important;
+        background-color: var(--background-color) !important;
         border: 1.5px dashed rgba(128, 128, 128, 0.45) !important;
         border-radius: 10px;
     }
@@ -58,8 +67,9 @@ st.markdown("""
         color: var(--text-color) !important;
     }
 
-    /* Tombol Utama (Primary) untuk Analisis Citra */
-    div[data-testid="stButton"] button[kind="primary"] {
+    /* Tombol Utama (Primary & Form Submit) untuk Analisis Citra */
+    div[data-testid="stButton"] button[kind="primary"],
+    div[data-testid="stFormSubmitButton"] button {
         width: 100%;
         height: 62px;
         font-size: 19px !important;
@@ -69,9 +79,10 @@ st.markdown("""
         border: none !important;
         border-radius: 10px;
         margin-top: 10px;
-        margin-bottom: 10px;
+        margin-bottom: 6px;
     }
-    div[data-testid="stButton"] button[kind="primary"]:hover {
+    div[data-testid="stButton"] button[kind="primary"]:hover,
+    div[data-testid="stFormSubmitButton"] button:hover {
         background-color: #1B5E20 !important;
     }
 
@@ -230,78 +241,76 @@ DISEASE_INFO = {
     }
 }
 
-# 5. Antarmuka utama pengguna
+# 5. Antarmuka utama pengguna menggunakan st.form agar upload tidak terputus rerun
 st.title("Sistem Deteksi Penyakit Daun Padi")
-st.write("Tekan tombol di bawah untuk memotret daun padi menggunakan kamera HP atau memilih foto dari galeri.")
+st.write("Pilih kamera atau galeri untuk mengambil foto daun padi, lalu tekan tombol analisis.")
 
-uploaded_image = st.file_uploader(
-    "Pilih Kamera atau Galeri (format JPG, JPEG, atau PNG)",
-    type=["jpg", "jpeg", "png"]
-)
+with st.form("form_deteksi_padi", clear_on_submit=False):
+    uploaded_image = st.file_uploader(
+        "Pilih Kamera atau Galeri (format JPG, JPEG, atau PNG)",
+        type=["jpg", "jpeg", "png"]
+    )
+    submit_analisis = st.form_submit_button("ANALISIS CITRA DAUN", type="primary")
 
 # 6. Prapemrosesan citra, inferensi model ONNX, dan penyajian hasil diagnosis
-if uploaded_image is not None:
-    # Cek apakah file yang diunggah adalah foto baru; jika baru, reset hasil lama
-    current_file_id = f"{uploaded_image.name}_{uploaded_image.size}"
-    if st.session_state.last_file_id != current_file_id:
-        st.session_state.predictions = None
-        st.session_state.last_file_id = current_file_id
-
-    raw_image = Image.open(uploaded_image)
-    oriented_image = ImageOps.exif_transpose(raw_image)
-    image = oriented_image.convert("RGB")
-    
-    st.image(image, caption="Citra Daun Padi yang Diuji", use_container_width=True)
-
-    if st.button("ANALISIS CITRA DAUN", type="primary"):
+if submit_analisis:
+    if uploaded_image is None:
+        st.warning("Silakan ambil foto atau pilih gambar daun padi terlebih dahulu.")
+    else:
         with st.spinner("Sedang memproses citra menggunakan model CNN..."):
+            image_bytes = uploaded_image.getvalue()
+            raw_image = Image.open(io.BytesIO(image_bytes))
+            oriented_image = ImageOps.exif_transpose(raw_image)
+            image = oriented_image.convert("RGB")
+
             resized_image = image.resize((224, 224))
             image_array = np.array(resized_image, dtype=np.float32) / 255.0
             input_tensor = np.expand_dims(image_array, axis=0)
 
             st.session_state.predictions = session.run(None, {input_name: input_tensor})[0][0]
+            st.session_state.analyzed_image_bytes = image_bytes
 
-    # Tetap tampilkan hasil analisis meskipun tombol Tentang Pengembang diklik
-    if st.session_state.predictions is not None:
-        predictions = st.session_state.predictions
-        top_index = int(np.argmax(predictions))
-        predicted_class = CLASS_NAMES[top_index]
-        confidence_score = float(predictions[top_index]) * 100.0
-        disease_detail = DISEASE_INFO[predicted_class]
+# Tampilkan citra & hasil analisis selama data tersimpan di session_state
+if st.session_state.predictions is not None and st.session_state.analyzed_image_bytes is not None:
+    display_image = ImageOps.exif_transpose(
+        Image.open(io.BytesIO(st.session_state.analyzed_image_bytes))
+    ).convert("RGB")
+    st.image(display_image, caption="Citra Daun Padi yang Diuji", use_container_width=True)
 
-        # Menampilkan ringkasan hasil diagnosis utama
-        st.markdown(f"""
-        <div class="result-box">
-            <h3>Hasil Diagnosis: {disease_detail['local_name']}</h3>
-            <p style="font-size:19px; margin-bottom:5px;"><b>Kategori Model:</b> {predicted_class}</p>
-            <p style="font-size:19px; margin-bottom:0;"><b>Tingkat Keyakinan:</b> {confidence_score:.1f}%</p>
-        </div>
-        """, unsafe_allow_html=True)
+    predictions = st.session_state.predictions
+    top_index = int(np.argmax(predictions))
+    predicted_class = CLASS_NAMES[top_index]
+    confidence_score = float(predictions[top_index]) * 100.0
+    disease_detail = DISEASE_INFO[predicted_class]
 
-        if confidence_score < 60.0:
-            st.warning(
-                "Peringatan: Tingkat keyakinan prediksi berada di bawah 60%. "
-                "Disarankan mengambil ulang foto daun dari jarak lebih dekat dengan pencahayaan yang terang."
-            )
+    st.markdown(f"""
+    <div class="result-box">
+        <h3>Hasil Diagnosis: {disease_detail['local_name']}</h3>
+        <p style="font-size:19px; margin-bottom:5px;"><b>Kategori Model:</b> {predicted_class}</p>
+        <p style="font-size:19px; margin-bottom:0;"><b>Tingkat Keyakinan:</b> {confidence_score:.1f}%</p>
+    </div>
+    """, unsafe_allow_html=True)
 
-        st.subheader("Distribusi Probabilitas Prediksi")
-        score_distribution = {
-            CLASS_NAMES[i]: float(predictions[i]) * 100.0 for i in range(len(CLASS_NAMES))
-        }
-        st.bar_chart(score_distribution, color="#43A047")
+    if confidence_score < 60.0:
+        st.warning(
+            "Peringatan: Tingkat keyakinan prediksi berada di bawah 60%. "
+            "Disarankan mengambil ulang foto daun dari jarak lebih dekat dengan pencahayaan yang terang."
+        )
 
-        st.subheader("Identifikasi Gejala")
-        st.write(disease_detail["symptoms"])
+    st.subheader("Distribusi Probabilitas Prediksi")
+    score_distribution = {
+        CLASS_NAMES[i]: float(predictions[i]) * 100.0 for i in range(len(CLASS_NAMES))
+    }
+    st.bar_chart(score_distribution, color="#43A047")
 
-        st.subheader("Rekomendasi Penanganan")
-        if disease_detail["status"] == "healthy":
-            st.success(disease_detail["recommendations"])
-        else:
-            st.info(disease_detail["recommendations"])
-else:
-    # Jika foto dihapus pengguna, bersihkan state prediksi
-    st.session_state.predictions = None
-    st.session_state.last_file_id = None
+    st.subheader("Identifikasi Gejala")
+    st.write(disease_detail["symptoms"])
+
+    st.subheader("Rekomendasi Penanganan")
+    if disease_detail["status"] == "healthy":
+        st.success(disease_detail["recommendations"])
+    else:
+        st.info(disease_detail["recommendations"])
 
 # 7. Bagian Footer: Tombol & Informasi Pengembang (Posisi di bawah & tidak mencolok)
 st.markdown("---")
@@ -335,6 +344,7 @@ if st.session_state.show_dev_info:
                 <div class="dev-item"><span class="dev-label">Mata Kuliah:</span><br>Algoritma dan Pemrograman</div>
                 <div class="dev-item"><span class="dev-label">Dosen Pembimbing:</span><br>Dr. Selly Feranie, M.Si.</div>
                 <div class="dev-item"><span class="dev-label">Asdos Pembimbing:</span><br>Lathifa Nur Ramadhania, S.T., M.Sc.</div>
+                <div class="dev-item"><span class="dev-label">E-Mail:</span><br>mrifatz@student.upi.edu</div>
                 """,
                 unsafe_allow_html=True
-            )
+            )[cite: 3]
